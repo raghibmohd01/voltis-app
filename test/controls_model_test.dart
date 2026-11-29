@@ -24,6 +24,9 @@ void main() {
           's1_soc_min': 85.0,
           's1_soc_cutoff': 75.0,
           's1_cooldown': 240,
+          's1_surplus': true,
+          's1_s_soc': 94.0,
+          's1_s_cut': 86.0,
           's2_off_hour': 23,
           's2_off_min': 30,
         },
@@ -52,6 +55,9 @@ void main() {
       expect(state.config.s1SocMinPct, 85.0);
       expect(state.config.s1SocCutoffPct, 75.0);
       expect(state.config.s1CooldownSec, 240);
+      expect(state.config.s1AllowBatterySurplus, true);
+      expect(state.config.s1BatterySurplusMinSoc, 94.0);
+      expect(state.config.s1BatterySurplusCutoffSoc, 86.0);
       expect(state.config.s2OffHour, 23);
       expect(state.config.s2OffMin, 30);
     });
@@ -60,10 +66,16 @@ void main() {
       const cfg = ControlsConfig(
         s1PvOnWatts: 1500.0,
         s1LoadMaxPct: 40.0,
+        s1AllowBatterySurplus: true,
+        s1BatterySurplusMinSoc: 92.0,
+        s1BatterySurplusCutoffSoc: 85.0,
       );
       final json = cfg.toJson();
       expect(json['s1_pv_on'], 1500.0);
       expect(json['s1_load_max'], 40.0);
+      expect(json['s1_surplus'], true);
+      expect(json['s1_s_soc'], 92.0);
+      expect(json['s1_s_cut'], 85.0);
     });
   });
 }

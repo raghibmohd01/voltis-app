@@ -112,6 +112,19 @@ class _LoginScreenState extends State<LoginScreen> {
                           : const Text('Login', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: () {
+                      HybridTelemetryService.instance.start();
+                      Navigator.of(context).pushReplacement(
+                        MaterialPageRoute(builder: (_) => const MainScaffold()),
+                      );
+                    },
+                    child: const Text(
+                      'Continue (Local Mode)',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ),
                 ],
               ),
             ),

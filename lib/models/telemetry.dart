@@ -1,3 +1,5 @@
+import '../utils/battery_helper.dart';
+
 class Telemetry {
   final String status;
   final bool inverterConnected;
@@ -24,6 +26,22 @@ class Telemetry {
     required this.pvEnergy,
     required this.lastUpdateMs,
   });
+
+  /// Battery voltage compensated for internal resistance (IR) sag under heavy discharge loads.
+  double get compensatedBatteryVoltage => BatteryHelper.getCompensatedVoltage(
+        batteryVoltage: batteryVoltage,
+        loadPercentage: loadPercentage,
+        pvPower: pvPower,
+        acInputVoltage: acInputVoltage,
+      );
+
+  /// Stabilized State of Charge (SOC 0-100%) taking into account voltage sag during heavy load.
+  double get soc => BatteryHelper.calculateSOC(
+        batteryVoltage: batteryVoltage,
+        loadPercentage: loadPercentage,
+        pvPower: pvPower,
+        acInputVoltage: acInputVoltage,
+      );
 
   factory Telemetry.fromJson(Map<String, dynamic> json) {
     final data = Map<String, dynamic>.from(json['data'] as Map? ?? {});

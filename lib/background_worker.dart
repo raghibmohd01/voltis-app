@@ -113,7 +113,7 @@ Future<void> _checkAndNotify(ServiceInstance service) async {
     final json = jsonDecode(response.body) as Map<String, dynamic>;
     final telemetry = Telemetry.fromJson(json);
 
-    final batteryVoltage = telemetry.batteryVoltage;
+    final batteryVoltage = telemetry.compensatedBatteryVoltage;
     final loadPercentage = telemetry.loadPercentage;
 
     // Update foreground notification safely
@@ -121,7 +121,7 @@ Future<void> _checkAndNotify(ServiceInstance service) async {
       if (await service.isForegroundService()) {
         service.setForegroundNotificationInfo(
           title: "Voltis is Monitoring",
-          content: "Battery: ${batteryVoltage.toStringAsFixed(1)}V | Load: ${loadPercentage.toStringAsFixed(0)}%",
+          content: "Battery: ${batteryVoltage.toStringAsFixed(1)}V (${telemetry.soc.round()}%) | Load: ${loadPercentage.toStringAsFixed(0)}%",
         );
       }
     }
@@ -134,7 +134,18 @@ Future<void> _checkAndNotify(ServiceInstance service) async {
     final svc = NotificationService.instance;
 
     // ── Battery thresholds ───────────────────────────────────────────
-    if (batteryVoltage > 0 && batteryVoltage <= 45.0) {
+    if (telemetry.batteryVoltage > 0 && telemetry.batteryVoltage <= 42.0) {
+      // Inverter hardware shutdown protection
+      if (await NotificationService.shouldNotify('bat42')) {
+        await svc.show(
+          id: _idBattery45,
+          title: '🚨 CRITICAL: Inverter Cutoff at ${telemetry.batteryVoltage.toStringAsFixed(1)}V',
+          body: 'Battery voltage has dropped to hardware shutdown boundary. Connect grid power immediately!',
+          critical: true,
+        );
+        await NotificationService.markSent('bat42');
+      }
+    } else if (batteryVoltage > 0 && batteryVoltage <= 45.0) {
       if (await NotificationService.shouldNotify('bat45')) {
         await svc.show(
           id: _idBattery45,

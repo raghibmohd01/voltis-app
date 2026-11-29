@@ -170,10 +170,14 @@ class AlertService {
 
     // ── Battery thresholds ───────────────────────────────────────────
     // 48V Lead-Acid Tubular: 42V = dead, 44.5V = 10% SoC, 46V = ~25% SoC
-    final bv = telemetry.batteryVoltage;
+    // Use load-compensated voltage to prevent false alarms during heavy motor loads (e.g. submersible pump).
+    final rawBv = telemetry.batteryVoltage;
+    final bv = telemetry.compensatedBatteryVoltage;
     AlertSeverity? batSev;
 
-    if (bv > 0 && bv <= 43.0) {
+    if (rawBv > 0 && rawBv <= 42.0) {
+      batSev = AlertSeverity.critical;   // Hardware shutdown boundary
+    } else if (bv > 0 && bv <= 43.0) {
       batSev = AlertSeverity.critical;   // ~3% SoC — imminent shutdown
     } else if (bv > 0 && bv <= 44.5) {
       batSev = AlertSeverity.alert;      // ~10% SoC — deep discharge zone
@@ -210,7 +214,7 @@ class AlertService {
         _lastBatterySeverity = null;
         _activeAlerts.removeWhere((a) => a.type == AlertType.battery);
         changed = true;
-      } else if (_lastBatterySeverity == AlertSeverity.critical && bv >= 45.0) {
+      } else if (_lastBatterySeverity == AlertSeverity.critical && bv >= 45.0 && rawBv > 42.5) {
         _lastBatterySeverity = null;
         _activeAlerts.removeWhere((a) => a.type == AlertType.battery);
         changed = true;

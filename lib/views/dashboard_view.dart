@@ -21,6 +21,7 @@ import '../widgets/animated_battery_ring.dart';
 import '../widgets/animated_solar_bar.dart';
 import '../widgets/solar_power_flow_tile.dart';
 import '../widgets/critical_alert_card.dart';
+import '../utils/battery_helper.dart';
 
 import '../services/ota_service.dart';
 
@@ -50,23 +51,7 @@ class _DashboardViewState extends State<DashboardView> {
   }
 
   double batteryPercent(double voltage) {
-    // Highly accurate 48V Lead-Acid / Tubular curve under typical load
-    var points = <double, double>{
-      42.0: 0, 44.5: 10, 45.8: 20, 46.8: 30, 47.6: 40,
-      48.2: 50, 48.7: 60, 49.1: 70, 49.6: 80, 50.0: 90, 50.4: 100, 
-      54.0: 100, // Bulk/Float charging
-    };
-    final keys = points.keys.toList()..sort();
-    if (voltage <= keys.first) return 0;
-    if (voltage >= keys.last) return 100;
-    for (var n = 0; n < keys.length - 1; n++) {
-      final a = keys[n], b = keys[n + 1];
-      if (voltage >= a && voltage <= b) {
-        final f = (voltage - a) / (b - a);
-        return points[a]! + (points[b]! - points[a]!) * f;
-      }
-    }
-    return 0;
+    return BatteryHelper.calculateSOC(batteryVoltage: voltage);
   }
 
   @override
@@ -82,12 +67,13 @@ class _DashboardViewState extends State<DashboardView> {
             
             final online = telemetry.inverterConnected &&
                 telemetry.status.toLowerCase() == 'online';
-            final soc = batteryPercent(telemetry.batteryVoltage);
+            // Use stabilized, load-compensated SOC to prevent drops during heavy motor loads (submersible)
+            final soc = telemetry.soc;
             final loadColor = getLoadColor(telemetry.loadPercentage);
-            final batteryColor = getBatteryColor(telemetry.batteryVoltage);
+            final batteryColor = getBatteryColor(telemetry.compensatedBatteryVoltage);
             
             // Determine if PV is artificially capped because battery is full and load is low
-            final bool isBatteryFull = telemetry.batteryVoltage >= 53.0 || soc >= 98.0;
+            final bool isBatteryFull = telemetry.compensatedBatteryVoltage >= 53.0 || soc >= 98.0;
             final bool isLoadLow = telemetry.loadPercentage < 20.0;
             final bool isCapped = isBatteryFull && isLoadLow && telemetry.pvVoltage > 50.0;
             
@@ -180,7 +166,7 @@ class _DashboardViewState extends State<DashboardView> {
                           icon: Icons.battery_charging_full_rounded,
                           title: 'Battery',
                           subtitle: telemetry.batteryVoltage > 0
-                              ? '48 V • ${getBatteryLabel(telemetry.batteryVoltage)}'
+                              ? '48 V • ${getBatteryLabel(telemetry.compensatedBatteryVoltage)}'
                               : '48 V tubular / lead-acid',
                           subtitleColor: telemetry.batteryVoltage > 0
                               ? batteryColor

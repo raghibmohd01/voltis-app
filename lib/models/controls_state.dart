@@ -57,6 +57,9 @@ class ControlsConfig {
   final double s1SocMinPct;
   final double s1SocCutoffPct;
   final int s1CooldownSec;
+  final bool s1AllowBatterySurplus;
+  final double s1BatterySurplusMinSoc;
+  final double s1BatterySurplusCutoffSoc;
   final int s2OffHour;
   final int s2OffMin;
 
@@ -67,6 +70,9 @@ class ControlsConfig {
     this.s1SocMinPct = 80.0,
     this.s1SocCutoffPct = 70.0,
     this.s1CooldownSec = 180,
+    this.s1AllowBatterySurplus = true,
+    this.s1BatterySurplusMinSoc = 92.0,
+    this.s1BatterySurplusCutoffSoc = 85.0,
     this.s2OffHour = 22,
     this.s2OffMin = 0,
   });
@@ -88,6 +94,9 @@ class ControlsConfig {
       s1SocMinPct: d('s1_soc_min', 80.0),
       s1SocCutoffPct: d('s1_soc_cutoff', 70.0),
       s1CooldownSec: i('s1_cooldown', 180),
+      s1AllowBatterySurplus: json['s1_surplus'] == null ? true : json['s1_surplus'] == true,
+      s1BatterySurplusMinSoc: d('s1_s_soc', 92.0),
+      s1BatterySurplusCutoffSoc: d('s1_s_cut', 85.0),
       s2OffHour: i('s2_off_hour', 22),
       s2OffMin: i('s2_off_min', 0),
     );
@@ -101,6 +110,9 @@ class ControlsConfig {
       's1_soc_min': s1SocMinPct,
       's1_soc_cutoff': s1SocCutoffPct,
       's1_cooldown': s1CooldownSec,
+      's1_surplus': s1AllowBatterySurplus,
+      's1_s_soc': s1BatterySurplusMinSoc,
+      's1_s_cut': s1BatterySurplusCutoffSoc,
       's2_off_hour': s2OffHour,
       's2_off_min': s2OffMin,
     };

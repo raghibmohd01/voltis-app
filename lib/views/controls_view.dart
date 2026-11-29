@@ -7,6 +7,7 @@ import '../services/hybrid_telemetry_service.dart';
 import '../models/controls_state.dart';
 import '../models/telemetry.dart';
 import '../utils/formatters.dart';
+import '../utils/battery_helper.dart';
 import '../widgets/status_pill.dart';
 
 class ControlsView extends StatefulWidget {
@@ -87,22 +88,7 @@ class _ControlsViewState extends State<ControlsView>
   }
 
   double _batteryPercent(double voltage) {
-    var points = <double, double>{
-      42.0: 0, 44.5: 10, 45.8: 20, 46.8: 30, 47.6: 40,
-      48.2: 50, 48.7: 60, 49.1: 70, 49.6: 80, 50.0: 90, 50.4: 100,
-      54.0: 100,
-    };
-    final keys = points.keys.toList()..sort();
-    if (voltage <= keys.first) return 0;
-    if (voltage >= keys.last) return 100;
-    for (var n = 0; n < keys.length - 1; n++) {
-      final a = keys[n], b = keys[n + 1];
-      if (voltage >= a && voltage <= b) {
-        final f = (voltage - a) / (b - a);
-        return points[a]! + (points[b]! - points[a]!) * f;
-      }
-    }
-    return 0;
+    return BatteryHelper.calculateSOC(batteryVoltage: voltage);
   }
 
   Future<void> _handleModeChange(int socket, String newMode, bool currentState) async {
@@ -209,6 +195,9 @@ class _ControlsViewState extends State<ControlsView>
     double socMin = cfg.s1SocMinPct;
     double socCut = cfg.s1SocCutoffPct;
     int cooldown = cfg.s1CooldownSec;
+    bool allowSurplus = cfg.s1AllowBatterySurplus;
+    double surplusSocMin = cfg.s1BatterySurplusMinSoc;
+    double surplusSocCut = cfg.s1BatterySurplusCutoffSoc;
     int offHour = cfg.s2OffHour;
 
     showModalBottomSheet(
@@ -364,6 +353,64 @@ class _ControlsViewState extends State<ControlsView>
                       unit: 's',
                       onChanged: (v) => setSheetState(() => cooldown = v.round()),
                     ),
+                    const SizedBox(height: 14),
+
+                    // Battery Surplus Heating Switch
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF161B22),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white.withOpacity(0.04)),
+                      ),
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Allow on Full Battery (Surplus)',
+                          style: TextStyle(
+                            color: Color(0xFFDCE2EC),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                        subtitle: Text(
+                          allowSurplus
+                              ? 'Heats when battery is ≥ ${surplusSocMin.round()}% even with low solar'
+                              : 'Disabled (Strict solar only)',
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11,
+                          ),
+                        ),
+                        value: allowSurplus,
+                        activeColor: const Color(0xFF55D6BE),
+                        onChanged: (val) => setSheetState(() => allowSurplus = val),
+                      ),
+                    ),
+                    if (allowSurplus) ...[
+                      const SizedBox(height: 12),
+                      _buildSliderTile(
+                        label: 'Min Full Battery to Start',
+                        valueStr: '${surplusSocMin.round()}%',
+                        value: surplusSocMin,
+                        min: 85,
+                        max: 98,
+                        divisions: 13,
+                        unit: '%',
+                        onChanged: (v) => setSheetState(() => surplusSocMin = v),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildSliderTile(
+                        label: 'Battery Reserve Floor (Cutoff)',
+                        valueStr: '${surplusSocCut.round()}%',
+                        value: surplusSocCut,
+                        min: 75,
+                        max: 92,
+                        divisions: 17,
+                        unit: '%',
+                        onChanged: (v) => setSheetState(() => surplusSocCut = v),
+                      ),
+                    ],
                     const SizedBox(height: 24),
 
                     // Outdoor Light Schedule Title
@@ -423,6 +470,9 @@ class _ControlsViewState extends State<ControlsView>
                             s1SocMinPct: socMin,
                             s1SocCutoffPct: socCut,
                             s1CooldownSec: cooldown,
+                            s1AllowBatterySurplus: allowSurplus,
+                            s1BatterySurplusMinSoc: surplusSocMin,
+                            s1BatterySurplusCutoffSoc: surplusSocCut,
                             s2OffHour: offHour,
                             s2OffMin: 0,
                           );
@@ -527,7 +577,7 @@ class _ControlsViewState extends State<ControlsView>
 
   @override
   Widget build(BuildContext context) {
-    final soc = _batteryPercent(_telemetry.batteryVoltage);
+    final soc = _telemetry.soc;
     final isOnline = _telemetry.inverterConnected &&
         _telemetry.status.toLowerCase() == 'online';
 
@@ -621,10 +671,23 @@ class _ControlsViewState extends State<ControlsView>
     final isOn = s1.state;
     final cfg = _controls.config;
 
+    final isOnline = _telemetry.inverterConnected &&
+        _telemetry.status.toLowerCase() == 'online';
+    final double totalLoadWatts = isOnline
+        ? (_telemetry.loadPercentage / 100.0) * 5000.0
+        : 0.0;
+
+    final bool isHeatingActive = isOn && isOnline && totalLoadWatts >= 1600.0;
+    final bool isWaterHeated = isOn && isOnline && totalLoadWatts < 1600.0;
+
     final pvMet = _telemetry.pvPower >= cfg.s1PvOnWatts;
     final loadMet = _telemetry.loadPercentage < cfg.s1LoadMaxPct;
     final socMet = currentSoc >= cfg.s1SocMinPct;
-    const accentColor = Color(0xFF55D6BE);
+    final surplusMet = cfg.s1AllowBatterySurplus && currentSoc >= cfg.s1BatterySurplusMinSoc;
+    final solarSatisfied = pvMet || surplusMet;
+    final Color accentColor = isWaterHeated
+        ? const Color(0xFF55D6BE)
+        : (isOn ? const Color(0xFF2ECC71) : const Color(0xFF55D6BE));
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -651,7 +714,7 @@ class _ControlsViewState extends State<ControlsView>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Row: Icon, Title & Mode Badge
+          // Header Row: Icon, Title & Status Badge
           Row(
             children: [
               Container(
@@ -664,42 +727,34 @@ class _ControlsViewState extends State<ControlsView>
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
-                  Icons.hot_tub_rounded,
+                  isWaterHeated ? Icons.thermostat_rounded : Icons.hot_tub_rounded,
                   color: isOn ? accentColor : const Color(0xFF8E9BAE),
                   size: 19,
                 ),
               ),
               const SizedBox(width: 10),
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Socket 1 • Geyser',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFDCE2EC),
-                        letterSpacing: -0.1,
-                      ),
-                    ),
-                    SizedBox(height: 1),
-                    Text(
-                      'Water Heater',
-                      style: TextStyle(
-                        color: Color(0xFF8E9BAE),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Socket 1 • Geyser',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFDCE2EC),
+                    letterSpacing: -0.1,
+                  ),
                 ),
               ),
-              _buildPowerBadge(isOn, isAuto: isAuto),
+              _buildPowerBadge(
+                isOn,
+                isAuto: isAuto,
+                isWaterHeated: isWaterHeated,
+                isHeatingActive: isHeatingActive,
+              ),
             ],
           ),
           const SizedBox(height: 12),
 
-          // ── Hero Section: Power Toggle & Clean State ──
+          // ── Hero Section: Power Toggle & Primary Value ──
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -720,62 +775,63 @@ class _ControlsViewState extends State<ControlsView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.bolt_rounded,
-                            size: 13,
-                            color: isOn ? const Color(0xFF2ECC71) : const Color(0xFF64748B),
+                      if (isWaterHeated) ...[
+                        const Text(
+                          '0 W',
+                          style: TextStyle(
+                            color: Color(0xFF55D6BE),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            isOn ? 'HEATING POWER' : 'POWER DRAW',
-                            style: const TextStyle(
-                              color: Color(0xFF8E9BAE),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isOn ? '2.0 kW' : '0 W',
-                        style: TextStyle(
-                          color: isOn ? const Color(0xFF2ECC71) : const Color(0xFFDCE2EC),
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.4,
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      if (s1.cooldownRemainingSec > 0)
-                        Row(
-                          children: [
-                            const Icon(Icons.hourglass_top_rounded, size: 12, color: Color(0xFFFFB020)),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Cooldown: ${s1.cooldownRemainingSec}s',
-                              style: const TextStyle(
-                                color: Color(0xFFFFB020),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        )
-                      else
+                        const SizedBox(height: 2),
                         Text(
-                          isOn
-                              ? 'Active heating load (~8.7A)'
-                              : (isAuto ? 'Ready for solar heating' : 'Manual Standby'),
+                          'Thermostat Auto-Cut • ${totalLoadWatts.round()}W base',
                           style: const TextStyle(
-                            color: Color(0xFF64748B),
-                            fontSize: 11,
+                            color: Color(0xFF55D6BE),
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
+                      ] else ...[
+                        Text(
+                          isOn ? '2.0 kW' : '0 W',
+                          style: TextStyle(
+                            color: isOn ? const Color(0xFF2ECC71) : const Color(0xFFDCE2EC),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        if (s1.cooldownRemainingSec > 0)
+                          Row(
+                            children: [
+                              const Icon(Icons.hourglass_top_rounded, size: 12, color: Color(0xFFFFB020)),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Cooldown: ${s1.cooldownRemainingSec}s',
+                                style: const TextStyle(
+                                  color: Color(0xFFFFB020),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Text(
+                            isOn
+                                ? 'Heating active (~8.7A)'
+                                : (isAuto ? 'Solar standby' : 'Standby'),
+                            style: TextStyle(
+                              color: isOn ? const Color(0xFF2ECC71) : const Color(0xFF64748B),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),
@@ -784,7 +840,7 @@ class _ControlsViewState extends State<ControlsView>
           ),
           const SizedBox(height: 10),
 
-          // Compact Segmented Mode Selector (Prevents overflow)
+          // Segmented Mode Selector
           _buildSegmentedModeBar(
             isAuto: isAuto,
             onManualTap: () => _handleModeChange(1, 'MANUAL', isOn),
@@ -792,64 +848,50 @@ class _ControlsViewState extends State<ControlsView>
             autoLabel: 'Solar Auto',
           ),
 
-          // Contextual State Display: Only shown in Auto mode to keep Manual clean
+          // Contextual State Display: Only shown in Auto mode
           if (isAuto) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.20),
+                color: Colors.black.withOpacity(0.18),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.white.withOpacity(0.03)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        isOn ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
-                        size: 14,
-                        color: isOn ? const Color(0xFF2ECC71) : const Color(0xFF8E9BAE),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          s1.reason.isEmpty ? (isOn ? 'Auto Active' : 'Standby') : s1.reason,
-                          style: TextStyle(
-                            color: isOn ? const Color(0xFF2ECC71) : const Color(0xFF8E9BAE),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (s1.cooldownRemainingSec > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFB020).withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '${s1.cooldownRemainingSec}s',
-                            style: const TextStyle(
-                              color: Color(0xFFFFB020),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
+                  if (!isOn && s1.reason.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline_rounded, size: 13, color: Color(0xFF8E9BAE)),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              s1.reason,
+                              style: const TextStyle(
+                                color: Color(0xFF8E9BAE),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
+                        ],
+                      ),
+                    ),
+                  ],
                   Row(
                     children: [
                       Expanded(
                         child: _buildGateChip(
-                          title: 'SOLAR PV',
-                          target: '> ${cfg.s1PvOnWatts.round()}W',
+                          title: 'SOLAR',
+                          target: surplusMet ? 'Surplus OK' : '> ${cfg.s1PvOnWatts.round()}W',
                           actual: formatPower(_telemetry.pvPower),
-                          isMet: pvMet,
+                          isMet: solarSatisfied,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -864,7 +906,7 @@ class _ControlsViewState extends State<ControlsView>
                       const SizedBox(width: 6),
                       Expanded(
                         child: _buildGateChip(
-                          title: 'SOC',
+                          title: 'BATTERY',
                           target: '≥ ${cfg.s1SocMinPct.round()}%',
                           actual: '${currentSoc.toStringAsFixed(0)}%',
                           isMet: socMet,
@@ -888,6 +930,18 @@ class _ControlsViewState extends State<ControlsView>
     final isOn = s2.state;
     final cfg = _controls.config;
     const accentColor = Color(0xFFFFB020);
+
+    final offHourStr = cfg.s2OffHour.toString().padLeft(2, '0');
+    final offMinStr = cfg.s2OffMin.toString().padLeft(2, '0');
+    final offTimeStr = '$offHourStr:$offMinStr';
+
+    final sunsetH = (s2.sunsetMinutes ~/ 60).toString().padLeft(2, '0');
+    final sunsetM = (s2.sunsetMinutes % 60).toString().padLeft(2, '0');
+    final sunsetStr = s2.sunsetMinutes > 0 ? '$sunsetH:$sunsetM' : '18:15';
+
+    final String statusText = isOn
+        ? (isAuto ? 'Active until $offTimeStr' : 'Manually switched ON')
+        : (isAuto ? 'Turns on at sunset (~$sunsetStr)' : 'Standby');
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -934,27 +988,14 @@ class _ControlsViewState extends State<ControlsView>
               ),
               const SizedBox(width: 10),
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Socket 2 • Outdoor Light',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFDCE2EC),
-                        letterSpacing: -0.1,
-                      ),
-                    ),
-                    SizedBox(height: 1),
-                    Text(
-                      'Sunset Schedule',
-                      style: TextStyle(
-                        color: Color(0xFF8E9BAE),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Socket 2 • Outdoor Light',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFDCE2EC),
+                    letterSpacing: -0.1,
+                  ),
                 ),
               ),
               _buildPowerBadge(isOn, isAuto: isAuto),
@@ -962,7 +1003,7 @@ class _ControlsViewState extends State<ControlsView>
           ),
           const SizedBox(height: 12),
 
-          // ── Hero Section: Power Toggle & Schedule State ──
+          // ── Hero Section ──
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -983,43 +1024,21 @@ class _ControlsViewState extends State<ControlsView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            Icons.wb_twilight_rounded,
-                            size: 14,
-                            color: Color(0xFFFFB020),
-                          ),
-                          SizedBox(width: 5),
-                          Text(
-                            'SCHEDULE',
-                            style: TextStyle(
-                              color: Color(0xFF8E9BAE),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        'Sunset → 22:00',
-                        style: TextStyle(
+                      Text(
+                        'Sunset → $offTimeStr',
+                        style: const TextStyle(
                           color: Color(0xFFDCE2EC),
-                          fontSize: 18,
+                          fontSize: 22,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
                         ),
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        isOn
-                            ? (isAuto ? '● Active until 22:00' : '● Manually switched ON')
-                            : (isAuto ? 'Turns on at Sunset (~18:15)' : 'Standby (Schedule off)'),
+                        statusText,
                         style: TextStyle(
                           color: isOn ? const Color(0xFF2ECC71) : const Color(0xFF64748B),
-                          fontSize: 11,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -1031,7 +1050,7 @@ class _ControlsViewState extends State<ControlsView>
           ),
           const SizedBox(height: 10),
 
-          // Compact Segmented Mode Selector (Prevents overflow)
+          // Compact Segmented Mode Selector
           _buildSegmentedModeBar(
             isAuto: isAuto,
             onManualTap: () => _handleModeChange(2, 'MANUAL', isOn),
@@ -1188,29 +1207,16 @@ class _ControlsViewState extends State<ControlsView>
                   ),
                 ),
               ),
-              const SizedBox(height: 7),
-
-              // Animated / Dynamic Status Label
+              // Animated / Dynamic Status Label only when switching
               if (isThisSocketTransitioning) ...[
+                const SizedBox(height: 6),
                 Text(
-                  targetState == true ? 'ENERGIZING...' : 'SWITCH OFF...',
+                  targetState == true ? 'ENERGIZING' : 'SWITCHING OFF',
                   style: TextStyle(
                     color: transitionColor.withOpacity(pulseOpacity),
                     fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 0.5,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ] else ...[
-                Text(
-                  isOn ? 'POWER ON' : 'STANDBY',
-                  style: TextStyle(
-                    color: isOn ? onColor : const Color(0xFF64748B),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1224,45 +1230,74 @@ class _ControlsViewState extends State<ControlsView>
   }
 
   // ── Power ON/OFF Status Badge ─────────────────────────────────────
-  Widget _buildPowerBadge(bool isOn, {bool isAuto = false}) {
-    final color = isOn ? const Color(0xFF2ECC71) : const Color(0xFF64748B);
-    final text = isAuto ? (isOn ? 'AUTO ON' : 'AUTO OFF') : (isOn ? 'ON' : 'OFF');
+  Widget _buildPowerBadge(
+    bool isOn, {
+    bool isAuto = false,
+    bool isWaterHeated = false,
+    bool isHeatingActive = false,
+  }) {
+    Color color;
+    String text;
+    IconData? icon;
+
+    if (!isOn) {
+      color = const Color(0xFF64748B);
+      text = isAuto ? 'Auto Off' : 'Off';
+    } else if (isWaterHeated) {
+      color = const Color(0xFF55D6BE);
+      text = 'Water Heated';
+      icon = Icons.thermostat_rounded;
+    } else if (isHeatingActive) {
+      color = const Color(0xFF2ECC71);
+      text = 'Heating';
+      icon = Icons.bolt_rounded;
+    } else {
+      color = const Color(0xFF2ECC71);
+      text = isAuto ? 'Auto On' : 'On';
+    }
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
       decoration: BoxDecoration(
-        color: isOn ? color.withOpacity(0.15) : Colors.white.withOpacity(0.04),
-        borderRadius: BorderRadius.circular(10),
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isOn ? color.withOpacity(0.4) : Colors.white.withOpacity(0.08),
+          color: color.withOpacity(0.28),
+          width: 0.8,
         ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              boxShadow: isOn
-                  ? [
-                      BoxShadow(
-                        color: color.withOpacity(0.8),
-                        blurRadius: 6,
-                      )
-                    ]
-                  : null,
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 4.5),
+          ] else ...[
+            Container(
+              width: 5,
+              height: 5,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: color,
+                boxShadow: isOn
+                    ? [
+                        BoxShadow(
+                          color: color.withOpacity(0.6),
+                          blurRadius: 4,
+                        )
+                      ]
+                    : null,
+              ),
             ),
-          ),
-          const SizedBox(width: 6),
+            const SizedBox(width: 5),
+          ],
           Text(
             text,
             style: TextStyle(
               color: isOn ? const Color(0xFFDCE2EC) : const Color(0xFF8E9BAE),
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               fontSize: 11,
-              letterSpacing: 0.4,
+              letterSpacing: 0.2,
             ),
           ),
         ],
@@ -1388,12 +1423,12 @@ class _ControlsViewState extends State<ControlsView>
   }) {
     final statusColor = isMet ? const Color(0xFF2ECC71) : const Color(0xFF64748B);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: isMet ? const Color(0xFF2ECC71).withOpacity(0.08) : Colors.black.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(12),
+        color: isMet ? const Color(0xFF2ECC71).withOpacity(0.06) : Colors.black.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isMet ? const Color(0xFF2ECC71).withOpacity(0.25) : Colors.white.withOpacity(0.04),
+          color: isMet ? const Color(0xFF2ECC71).withOpacity(0.18) : Colors.white.withOpacity(0.03),
         ),
       ),
       child: Column(
@@ -1403,7 +1438,7 @@ class _ControlsViewState extends State<ControlsView>
             children: [
               Icon(
                 isMet ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                size: 11,
+                size: 10,
                 color: statusColor,
               ),
               const SizedBox(width: 4),
@@ -1412,21 +1447,21 @@ class _ControlsViewState extends State<ControlsView>
                   title,
                   style: TextStyle(
                     color: statusColor,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.4,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             actual,
             style: TextStyle(
               color: isMet ? const Color(0xFFDCE2EC) : const Color(0xFF8E9BAE),
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -1434,7 +1469,7 @@ class _ControlsViewState extends State<ControlsView>
             target,
             style: const TextStyle(
               color: Color(0xFF64748B),
-              fontSize: 9.5,
+              fontSize: 9,
               fontWeight: FontWeight.w500,
             ),
           ),
