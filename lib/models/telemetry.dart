@@ -9,6 +9,7 @@ class Telemetry {
   final double acOutputVoltage, acOutputFrequency;
   final double loadPercentage, pvEnergy;
   final int lastUpdateMs;
+  final int lastUpdatedSec;
 
   const Telemetry({
     required this.status,
@@ -25,6 +26,7 @@ class Telemetry {
     required this.loadPercentage,
     required this.pvEnergy,
     required this.lastUpdateMs,
+    this.lastUpdatedSec = 0,
   });
 
   /// Battery voltage compensated for internal resistance (IR) sag under heavy discharge loads.
@@ -56,9 +58,22 @@ class Telemetry {
       return v is num ? v.toInt() : 0;
     }
 
+    final int lastUpdatedSec = (json['last_updated'] as num?)?.toInt() ?? 0;
+    String rawStatus = '${json['status'] ?? 'offline'}';
+    bool connected = json['inverter_connected'] == true;
+
+    // Detect stale cloud snapshots if ESP32 powered off abruptly
+    if (lastUpdatedSec > 1700000000) {
+      final int nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if ((nowSec - lastUpdatedSec) > 60) {
+        rawStatus = 'offline';
+        connected = false;
+      }
+    }
+
     return Telemetry(
-      status: '${json['status'] ?? 'offline'}',
-      inverterConnected: json['inverter_connected'] == true,
+      status: rawStatus,
+      inverterConnected: connected,
       batteryVoltage: d('batteryVoltage'),
       batteryCurrent: d('batteryCurrent'),
       pvVoltage: d('pvVoltage'),
@@ -71,6 +86,7 @@ class Telemetry {
       loadPercentage: d('loadPercentage'), // Unclamped to allow 110% - 150% overloads
       pvEnergy: d('pvEnergy'),
       lastUpdateMs: i('lastUpdateMs'),
+      lastUpdatedSec: lastUpdatedSec,
     );
   }
 
@@ -89,5 +105,6 @@ class Telemetry {
     loadPercentage: 0,
     pvEnergy: 0,
     lastUpdateMs: 0,
+    lastUpdatedSec: 0,
   );
 }

@@ -83,6 +83,10 @@ class DashboardViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> refresh() async {
+    await HybridTelemetryService.instance.refreshNow();
+  }
+
   @override
   void dispose() {
     _subscription?.cancel();

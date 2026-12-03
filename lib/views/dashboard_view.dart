@@ -80,9 +80,7 @@ class _DashboardViewState extends State<DashboardView> {
             final solarColor = getSolarColor(telemetry.pvPower, isCapped: isCapped);
 
             return RefreshIndicator(
-              onRefresh: () async {
-                // Ignore since ViewModel auto polls, or could expose manual refresh
-              },
+              onRefresh: _viewModel.refresh,
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
                 children: [
@@ -116,7 +114,7 @@ class _DashboardViewState extends State<DashboardView> {
                         ),
                       ),
                       IconButton(
-                        onPressed: loading ? null : () {},
+                        onPressed: loading ? null : _viewModel.refresh,
                         icon: loading
                             ? const SizedBox(
                                 width: 20,

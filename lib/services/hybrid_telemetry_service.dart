@@ -23,6 +23,9 @@ class HybridTelemetryService {
   Timer? _pollingTimer;
   StreamSubscription? _firebaseSubscription;
   bool _isUsingFirebase = false;
+  bool _isPollingLocal = false;
+  Telemetry? _lastFirebaseTelemetry;
+  DateTime? _lastFirebaseUpdateReceivedAt;
 
   Stream<Telemetry> get telemetryStream => _telemetryController.stream;
   Stream<DataSource> get dataSourceStream => _dataSourceController.stream;
@@ -42,13 +45,49 @@ class HybridTelemetryService {
   }
 
   void start() {
+    stop();
+    _localFailureCount = 0;
+    _isUsingFirebase = false;
     _dataSourceController.add(DataSource.none);
     _startPolling();
   }
 
   void stop() {
     _pollingTimer?.cancel();
+    _pollingTimer = null;
     _firebaseSubscription?.cancel();
+    _firebaseSubscription = null;
+  }
+
+  Future<void> refreshNow() async {
+    final localOk = await _fetchLocal();
+    if (localOk) {
+      _localFailureCount = 0;
+      if (_isUsingFirebase) {
+        _switchToLocal();
+      }
+      return;
+    }
+
+    if (!_isUsingFirebase) {
+      _localFailureCount = _maxLocalFailures;
+      _switchToFirebase();
+    }
+
+    try {
+      final snapshot = await _database.ref('/telemetry/live').get();
+      if (snapshot.exists && snapshot.value != null) {
+        final raw = Map<String, dynamic>.from(snapshot.value as Map<dynamic, dynamic>);
+        _emitFirebaseTelemetry(raw);
+      }
+    } catch (_) {}
+  }
+
+  void _emitFirebaseTelemetry(Map<String, dynamic> raw) {
+    final parsed = Telemetry.fromJson(raw);
+    _lastFirebaseTelemetry = parsed;
+    _lastFirebaseUpdateReceivedAt = DateTime.now();
+    _telemetryController.add(parsed);
   }
 
   int _localFailureCount = 0;
@@ -56,24 +95,59 @@ class HybridTelemetryService {
 
   void _startPolling() {
     _pollingTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
-      bool localSuccess = await _fetchLocal();
-      if (!localSuccess) {
-        _localFailureCount++;
-        if (_localFailureCount >= _maxLocalFailures && !_isUsingFirebase) {
-          _switchToFirebase();
+      if (_isPollingLocal) return;
+      _isPollingLocal = true;
+      try {
+        bool localSuccess = await _fetchLocal();
+        if (!localSuccess) {
+          _localFailureCount++;
+          if (_localFailureCount >= _maxLocalFailures && !_isUsingFirebase) {
+            _switchToFirebase();
+          } else if (_isUsingFirebase && _lastFirebaseTelemetry != null) {
+            // Re-evaluate cloud staleness if ESP32 stopped pushing
+            final lastRx = _lastFirebaseUpdateReceivedAt;
+            if (lastRx != null &&
+                DateTime.now().difference(lastRx) > const Duration(seconds: 45) &&
+                _lastFirebaseTelemetry!.status != 'offline') {
+              final t = _lastFirebaseTelemetry!;
+              final stale = Telemetry(
+                status: 'offline',
+                inverterConnected: false,
+                batteryVoltage: t.batteryVoltage,
+                batteryCurrent: t.batteryCurrent,
+                pvVoltage: t.pvVoltage,
+                pvCurrent: t.pvCurrent,
+                pvPower: t.pvPower,
+                acInputVoltage: t.acInputVoltage,
+                acInputFrequency: t.acInputFrequency,
+                acOutputVoltage: t.acOutputVoltage,
+                acOutputFrequency: t.acOutputFrequency,
+                loadPercentage: t.loadPercentage,
+                pvEnergy: t.pvEnergy,
+                lastUpdateMs: t.lastUpdateMs,
+                lastUpdatedSec: t.lastUpdatedSec,
+              );
+              _lastFirebaseTelemetry = stale;
+              _telemetryController.add(stale);
+            }
+          }
+        } else {
+          _localFailureCount = 0;
+          if (_isUsingFirebase) {
+            _switchToLocal();
+          }
         }
-      } else {
-        _localFailureCount = 0;
-        if (_isUsingFirebase) {
-          _switchToLocal();
-        }
+      } finally {
+        _isPollingLocal = false;
       }
     });
     // Trigger immediately
     _fetchLocal().then((success) {
       if (!success) {
         _localFailureCount = _maxLocalFailures;
-        _switchToFirebase();
+        if (!_isUsingFirebase) {
+          _switchToFirebase();
+        }
       } else {
         _localFailureCount = 0;
       }
@@ -99,11 +173,11 @@ class HybridTelemetryService {
   void _switchToFirebase() {
     _isUsingFirebase = true;
     _dataSourceController.add(DataSource.firebase);
+    _firebaseSubscription?.cancel();
     _firebaseSubscription = _database.ref('/telemetry/live').onValue.listen((event) {
       if (_isUsingFirebase && event.snapshot.value != null) {
         final data = event.snapshot.value as Map<dynamic, dynamic>;
-        // Telemetry.fromJson takes Map<String, dynamic> so cast it
-        _telemetryController.add(Telemetry.fromJson(Map<String, dynamic>.from(data)));
+        _emitFirebaseTelemetry(Map<String, dynamic>.from(data));
       }
     });
   }
