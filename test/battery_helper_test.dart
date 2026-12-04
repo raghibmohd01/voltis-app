@@ -112,6 +112,53 @@ void main() {
       expect(soc, equals(0.0));
     });
 
+    test('Tracks sustained battery depletion when voltage drops to 44V under 1500W net drain', () {
+      final baseTime = DateTime(2026, 12, 4, 10, 0, 0);
+
+      // Battery initially resting/charging at 50.0V (90% SOC)
+      final startSoc = BatteryHelper.calculateSOC(
+        batteryVoltage: 50.0,
+        loadPercentage: 6.0,
+        pvPower: 1000.0,
+        nowOverride: baseTime,
+      );
+      expect(startSoc, closeTo(90.0, 2.0));
+
+      // Sustained 2400W load with 900W PV (1500W net drain) and battery falling to 44.0V
+      double soc = startSoc;
+      for (int sec = 5; sec <= 90; sec += 5) {
+        soc = BatteryHelper.calculateSOC(
+          batteryVoltage: 44.0,
+          loadPercentage: 48.0, // 2400W
+          pvPower: 900.0,       // 1500W net battery discharge
+          nowOverride: baseTime.add(Duration(seconds: sec)),
+        );
+      }
+      // Must reflect real ~21-25% depletion rather than staying falsely high at ~88%
+      expect(soc, lessThan(30.0));
+    });
+
+    test('Compensates surface voltage during strong solar bulk charging', () {
+      // Observed live: 50.49V while charging at 18.4A is bulk charging (~48%), not 100%
+      final bulkSoc = BatteryHelper.calculateSOC(
+        batteryVoltage: 50.49,
+        batteryCurrent: 18.4,
+        loadPercentage: 5.0,
+        pvPower: 1287.0,
+      );
+      expect(bulkSoc, lessThan(60.0));
+
+      // Truly full float/absorption at 55.26V with 4.7A taper stays 100%
+      BatteryHelper.resetState();
+      final fullSoc = BatteryHelper.calculateSOC(
+        batteryVoltage: 55.26,
+        batteryCurrent: 4.7,
+        loadPercentage: 6.0,
+        pvPower: 600.0,
+      );
+      expect(fullSoc, closeTo(100.0, 0.1));
+    });
+
     test('Handles 0V or negative voltage safely', () {
       expect(BatteryHelper.calculateSOC(batteryVoltage: 0), equals(0.0));
       expect(BatteryHelper.calculateSOC(batteryVoltage: -5), equals(0.0));

@@ -29,9 +29,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     final user = await HybridTelemetryService.instance.signInWithEmail(
-      _emailController.text.trim(), 
-      _passwordController.text.trim()
-    );
+        _emailController.text.trim(), _passwordController.text.trim());
 
     if (mounted) {
       setState(() {
@@ -58,16 +56,22 @@ class _LoginScreenState extends State<LoginScreen> {
           padding: const EdgeInsets.all(24.0),
           child: Card(
             color: const Color(0xFF11161E),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             elevation: 8,
             child: Padding(
               padding: const EdgeInsets.all(24.0),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.solar_power, size: 64, color: Color(0xFF55D6BE)),
+                  const Icon(Icons.solar_power,
+                      size: 64, color: Color(0xFF55D6BE)),
                   const SizedBox(height: 16),
-                  const Text('Voltis Login', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white)),
+                  const Text('Voltis Login',
+                      style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white)),
                   const SizedBox(height: 24),
                   TextField(
                     controller: _emailController,
@@ -75,8 +79,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration: InputDecoration(
                       labelText: 'Email',
                       labelStyle: const TextStyle(color: Colors.white54),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      prefixIcon: const Icon(Icons.email, color: Colors.white54),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                      prefixIcon:
+                          const Icon(Icons.email, color: Colors.white54),
                     ),
                     keyboardType: TextInputType.emailAddress,
                   ),
@@ -87,14 +93,16 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration: InputDecoration(
                       labelText: 'Password',
                       labelStyle: const TextStyle(color: Colors.white54),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8)),
                       prefixIcon: const Icon(Icons.lock, color: Colors.white54),
                     ),
                     obscureText: true,
                   ),
                   if (_errorMessage != null) ...[
                     const SizedBox(height: 16),
-                    Text(_errorMessage!, style: const TextStyle(color: Colors.redAccent)),
+                    Text(_errorMessage!,
+                        style: const TextStyle(color: Colors.redAccent)),
                   ],
                   const SizedBox(height: 24),
                   SizedBox(
@@ -105,11 +113,18 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF55D6BE),
                         foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
                       ),
-                      child: _isAuthenticating 
-                          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2))
-                          : const Text('Login', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      child: _isAuthenticating
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                  color: Colors.black, strokeWidth: 2))
+                          : const Text('Login',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 16)),
                     ),
                   ),
                   const SizedBox(height: 12),

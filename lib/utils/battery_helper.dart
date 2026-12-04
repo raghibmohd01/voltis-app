@@ -39,6 +39,7 @@ class BatteryHelper {
   static double _activeSoc = 80.0;
   static DateTime? _lastHeavyLoadTime;
   static DateTime? _lastUpdateTime;
+  static DateTime? _lowRawSocTime;
   static bool _initialized = false;
 
   /// Resets state (useful for unit testing)
@@ -48,6 +49,7 @@ class BatteryHelper {
     _activeSoc = 80.0;
     _lastHeavyLoadTime = null;
     _lastUpdateTime = null;
+    _lowRawSocTime = null;
   }
 
   /// Linear interpolation of SOC from voltage using resting OCV curve
@@ -89,6 +91,7 @@ class BatteryHelper {
   /// and chemical relaxation buffering.
   static double calculateSOC({
     required double batteryVoltage,
+    double batteryCurrent = 0.0,
     double loadPercentage = 0.0,
     double pvPower = 0.0,
     double acInputVoltage = 0.0,
@@ -103,6 +106,7 @@ class BatteryHelper {
       _activeSoc = 0.0;
       _restingBaselineSoc = 0.0;
       _lastHeavyLoadTime = null;
+      _lowRawSocTime = null;
       return 0.0;
     }
 
@@ -110,11 +114,13 @@ class BatteryHelper {
     final bool isOnGrid = acInputVoltage > 50.0;
     final double netDischargeWatts = (!isOnGrid && loadWatts > pvPower) ? (loadWatts - pvPower) : 0.0;
 
-    // Instantaneous Ohmic-compensated voltage
+    // Instantaneous Ohmic-compensated voltage (discharge adds IR sag; charging subtracts surface boost)
     final double effectiveVoltage = batteryVoltage > 30.0 ? batteryVoltage : 48.0;
     final double dischargeAmps = netDischargeWatts / effectiveVoltage;
     final double voltageSag = dischargeAmps * internalResistance;
-    final double compensatedV = batteryVoltage + voltageSag;
+    final double chargeSurfaceBoost =
+        (dischargeAmps <= 0.0 && batteryCurrent > 0.5) ? (batteryCurrent * 0.13) : 0.0;
+    final double compensatedV = max(42.0, batteryVoltage + voltageSag - chargeSurfaceBoost);
     final double rawSoc = lookupSoc(compensatedV);
 
     if (!compensateForLoad) {
@@ -128,6 +134,7 @@ class BatteryHelper {
       _restingBaselineSoc = rawSoc;
       _activeSoc = rawSoc;
       _lastUpdateTime = now;
+      _lowRawSocTime = null;
       return rawSoc;
     }
 
@@ -139,6 +146,7 @@ class BatteryHelper {
     // 1. Grid Active or Solar Charging -> Normal OCV tracking
     if (isOnGrid || (pvPower >= loadWatts && pvPower > 50.0)) {
       _lastHeavyLoadTime = null;
+      _lowRawSocTime = null;
       _restingBaselineSoc = rawSoc;
       _activeSoc = rawSoc;
       return rawSoc;
@@ -159,9 +167,21 @@ class BatteryHelper {
       // This strictly prevents the 79% -> 94% spike
       _activeSoc = min(_activeSoc, _restingBaselineSoc);
 
-      // Emergency degradation floor: If battery voltage physically collapses near cutoff (<= 43.5V),
-      // allow raw voltage to drag activeSoc down so the user is warned of a failing/depleted bank
-      if (batteryVoltage <= 43.5) {
+      // Sustained depletion tracking: if compensated rawSoc stays below activeSoc > 20s,
+      // converge downward toward rawSoc so Peukert/surface-charge sag cannot mask an empty bank
+      if (rawSoc < (_activeSoc - 2.0)) {
+        _lowRawSocTime ??= now;
+        if (now.difference(_lowRawSocTime!).inSeconds > 20 && dtSeconds > 0) {
+          final double alpha = (dtSeconds / 45.0).clamp(0.0, 1.0);
+          _activeSoc = _activeSoc * (1.0 - alpha) + rawSoc * alpha;
+        }
+      } else {
+        _lowRawSocTime = null;
+      }
+
+      // Emergency degradation floor: If battery voltage physically collapses near cutoff (<= 45.0V),
+      // allow raw voltage to drag activeSoc down immediately so the user/controller sees depletion
+      if (batteryVoltage <= 45.0) {
         _activeSoc = min(_activeSoc, rawSoc);
       }
 
@@ -171,6 +191,7 @@ class BatteryHelper {
     // 3. Post-Load Chemical Relaxation Buffer (Heavy load just stopped!)
     // For 120 seconds after heavy load ends, lead-acid surface voltage is depressed (e.g. 46.34V).
     if (_lastHeavyLoadTime != null) {
+      _lowRawSocTime = null;
       final elapsed = now.difference(_lastHeavyLoadTime!).inSeconds;
       if (elapsed < 120) {
         // Smoothly blend from activeSoc to rawSoc over 120 seconds as acid diffuses
@@ -185,6 +206,7 @@ class BatteryHelper {
     }
 
     // 4. Normal Steady / Idle Load (< 1000W)
+    _lowRawSocTime = null;
     _restingBaselineSoc = rawSoc;
     _activeSoc = rawSoc;
     return rawSoc;
@@ -194,6 +216,7 @@ class BatteryHelper {
   /// to the stabilized State of Charge.
   static double getCompensatedVoltage({
     required double batteryVoltage,
+    double batteryCurrent = 0.0,
     required double loadPercentage,
     required double pvPower,
     double acInputVoltage = 0.0,
@@ -205,6 +228,7 @@ class BatteryHelper {
 
     final soc = calculateSOC(
       batteryVoltage: batteryVoltage,
+      batteryCurrent: batteryCurrent,
       loadPercentage: loadPercentage,
       pvPower: pvPower,
       acInputVoltage: acInputVoltage,

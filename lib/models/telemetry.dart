@@ -32,6 +32,7 @@ class Telemetry {
   /// Battery voltage compensated for internal resistance (IR) sag under heavy discharge loads.
   double get compensatedBatteryVoltage => BatteryHelper.getCompensatedVoltage(
         batteryVoltage: batteryVoltage,
+        batteryCurrent: batteryCurrent,
         loadPercentage: loadPercentage,
         pvPower: pvPower,
         acInputVoltage: acInputVoltage,
@@ -40,6 +41,7 @@ class Telemetry {
   /// Stabilized State of Charge (SOC 0-100%) taking into account voltage sag during heavy load.
   double get soc => BatteryHelper.calculateSOC(
         batteryVoltage: batteryVoltage,
+        batteryCurrent: batteryCurrent,
         loadPercentage: loadPercentage,
         pvPower: pvPower,
         acInputVoltage: acInputVoltage,
