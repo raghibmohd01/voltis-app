@@ -282,4 +282,51 @@ class HybridTelemetryService {
     }
     return {};
   }
+
+  /// Fetches active water-heating sessions from the last 48 hours and prunes older records.
+  Future<List<Map<String, dynamic>>> getGeyserHeatingHistory48h() async {
+    try {
+      final snapshot = await _database.ref('/telemetry/controls/geyser_history').get();
+      if (!snapshot.exists || snapshot.value == null) return [];
+
+      final raw = snapshot.value as Map<dynamic, dynamic>;
+      final int nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final int cutoffSec = nowSec - (48 * 3600);
+      final List<Map<String, dynamic>> sessions = [];
+
+      raw.forEach((key, value) {
+        if (value == null || value is! Map) return;
+        final entry = Map<String, dynamic>.from(value);
+        final int startSec = (entry['start'] as num?)?.toInt() ?? 0;
+        final int endSec = (entry['end'] as num?)?.toInt() ?? startSec;
+
+        if (endSec > 0 && endSec < cutoffSec) {
+          // Prune records older than 48 hours
+          _database.ref('/telemetry/controls/geyser_history/$key').remove().catchError((_) {});
+          return;
+        }
+
+        if (startSec >= cutoffSec) {
+          sessions.add({
+            'id': key.toString(),
+            'start': startSec * 1000,
+            'end': endSec * 1000,
+            'duration_sec': (entry['duration_sec'] as num?)?.toInt() ?? (endSec - startSec).clamp(0, 86400),
+            'status': entry['status']?.toString() ?? 'completed',
+            'end_reason': entry['end_reason']?.toString() ?? '',
+            'start_pv_w': (entry['start_pv_w'] as num?)?.toDouble() ?? 0.0,
+            'end_pv_w': (entry['end_pv_w'] as num?)?.toDouble() ?? 0.0,
+            'min_batt_v': (entry['min_batt_v'] as num?)?.toDouble() ?? 0.0,
+            'end_batt_v': (entry['end_batt_v'] as num?)?.toDouble() ?? 0.0,
+          });
+        }
+      });
+
+      sessions.sort((a, b) => (b['start'] as int).compareTo(a['start'] as int));
+      return sessions;
+    } catch (e) {
+      print("Failed to fetch geyser heating history: $e");
+      return [];
+    }
+  }
 }

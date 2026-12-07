@@ -119,7 +119,7 @@ class BatteryHelper {
     final double dischargeAmps = netDischargeWatts / effectiveVoltage;
     final double voltageSag = dischargeAmps * internalResistance;
     final double chargeSurfaceBoost =
-        (dischargeAmps <= 0.0 && batteryCurrent > 0.5) ? (batteryCurrent * 0.13) : 0.0;
+        (dischargeAmps <= 0.0 && batteryCurrent > 0.5) ? (batteryCurrent * 0.18) : 0.0;
     final double compensatedV = max(42.0, batteryVoltage + voltageSag - chargeSurfaceBoost);
     final double rawSoc = lookupSoc(compensatedV);
 
@@ -143,8 +143,8 @@ class BatteryHelper {
         : 2.5;
     _lastUpdateTime = now;
 
-    // 1. Grid Active or Solar Charging -> Normal OCV tracking
-    if (isOnGrid || (pvPower >= loadWatts && pvPower > 50.0)) {
+    // 1. Grid Active -> Normal OCV tracking
+    if (isOnGrid) {
       _lastHeavyLoadTime = null;
       _lowRawSocTime = null;
       _restingBaselineSoc = rawSoc;
@@ -189,27 +189,45 @@ class BatteryHelper {
     }
 
     // 3. Post-Load Chemical Relaxation Buffer (Heavy load just stopped!)
-    // For 120 seconds after heavy load ends, lead-acid surface voltage is depressed (e.g. 46.34V).
+    // For 120 seconds after heavy load ends, lead-acid surface voltage is depressed (e.g. 46.34V),
+    // and solar bulk charging cannot bounce SOC artificially upward instantaneously.
     if (_lastHeavyLoadTime != null) {
       _lowRawSocTime = null;
       final elapsed = now.difference(_lastHeavyLoadTime!).inSeconds;
       if (elapsed < 120) {
-        // Smoothly blend from activeSoc to rawSoc over 120 seconds as acid diffuses
         final double progress = (elapsed / 120.0).clamp(0.0, 1.0);
-        final double blended = _activeSoc * (1.0 - progress) + rawSoc * progress;
-        final double effectiveHold = max(blended, rawSoc);
-        return min(effectiveHold, _restingBaselineSoc);
+        double targetSoc = rawSoc;
+        if (pvPower > loadWatts && batteryVoltage < 54.0 && targetSoc > _activeSoc) {
+          final double netChargeW = pvPower - loadWatts;
+          final double maxGain = max(0.02, ((netChargeW * dtSeconds / 3600.0) / batteryBankCapacityWh) * 100.0 * 1.5);
+          targetSoc = min(targetSoc, _activeSoc + maxGain);
+        }
+        final double blended = _activeSoc * (1.0 - progress) + targetSoc * progress;
+        final double effectiveHold = (pvPower <= loadWatts) ? max(blended, rawSoc) : blended;
+        final double result = (pvPower <= loadWatts) ? min(effectiveHold, _restingBaselineSoc) : effectiveHold;
+        if (pvPower > loadWatts) {
+          _activeSoc = result;
+        }
+        return result;
       } else {
         // Buffer window expired, normal resting tracking resumes
         _lastHeavyLoadTime = null;
       }
     }
 
-    // 4. Normal Steady / Idle Load (< 1000W)
+    // 4. Normal Steady / Idle Load (< 1000W) or Off-Grid Solar Charging
     _lowRawSocTime = null;
-    _restingBaselineSoc = rawSoc;
-    _activeSoc = rawSoc;
-    return rawSoc;
+    if (pvPower > loadWatts && pvPower > 50.0 && batteryVoltage < 54.0 && rawSoc > _activeSoc) {
+      final double netChargeW = pvPower - loadWatts;
+      final double maxGain = dtSeconds > 0
+          ? max(0.02, ((netChargeW * dtSeconds / 3600.0) / batteryBankCapacityWh) * 100.0 * 1.5)
+          : 0.0;
+      _activeSoc = min(rawSoc, _activeSoc + maxGain);
+    } else {
+      _activeSoc = rawSoc;
+    }
+    _restingBaselineSoc = _activeSoc;
+    return _activeSoc;
   }
 
   /// Returns the estimated resting Open-Circuit Voltage (OCV) corresponding

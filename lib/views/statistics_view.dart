@@ -23,6 +23,7 @@ class _StatisticsViewState extends State<StatisticsView> {
   List<Map<String, dynamic>> _historyData = [];
   List<Map<String, dynamic>> _last7DaysData = [];
   List<Map<String, dynamic>> _last30DaysData = [];
+  List<Map<String, dynamic>> _geyserHistory48h = [];
   bool _loading = true;
   late DateTime _selectedDate;
 
@@ -144,6 +145,7 @@ class _StatisticsViewState extends State<StatisticsView> {
 
     // Fallback to SQLite for all-time month stats until we implement Firebase month aggregation
     final month = await DatabaseService.instance.getMonthStats();
+    final geyserHistory = await HybridTelemetryService.instance.getGeyserHeatingHistory48h();
     
     if (mounted) {
       setState(() {
@@ -152,6 +154,7 @@ class _StatisticsViewState extends State<StatisticsView> {
         _historyData = history;
         _last7DaysData = sevenDays;
         _last30DaysData = thirtyDays;
+        _geyserHistory48h = geyserHistory;
         _loading = false;
       });
     }
@@ -265,6 +268,10 @@ class _StatisticsViewState extends State<StatisticsView> {
                   ),
                 ),
                 
+                const SizedBox(height: 24),
+
+                _buildGeyserHistorySection(),
+
                 const SizedBox(height: 24),
                 
                 // Section: LAST 30 DAYS
@@ -496,6 +503,183 @@ class _StatisticsViewState extends State<StatisticsView> {
           ),
         ),
       ),
+    );
+  }
+
+  String _formatDurationCompact(int totalSec) {
+    if (totalSec < 60) return '${totalSec}s';
+    final int mins = totalSec ~/ 60;
+    final int hrs = mins ~/ 60;
+    final int remMins = mins % 60;
+    if (hrs > 0) {
+      return remMins > 0 ? '${hrs}h ${remMins}m' : '${hrs}h';
+    }
+    return '${mins}m';
+  }
+
+  String _formatTimeHm(int epochMs) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _formatDayLabel(int epochMs) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(dt.year, dt.month, dt.day);
+    if (target.isAtSameMomentAs(today)) return 'Today';
+    if (target.isAtSameMomentAs(today.subtract(const Duration(days: 1)))) return 'Yesterday';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[dt.month - 1]} ${dt.day}';
+  }
+
+  Widget _buildGeyserHistorySection() {
+    final int totalSec = _geyserHistory48h.fold<int>(
+      0,
+      (sum, item) => sum + ((item['duration_sec'] as num?)?.toInt() ?? 0),
+    );
+    final int sessionCount = _geyserHistory48h.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(left: 8.0, bottom: 8.0),
+          child: Text(
+            'GEYSER HEATING (LAST 48H)',
+            style: TextStyle(
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              fontSize: 11,
+            ),
+          ),
+        ),
+        CustomCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Metric(
+                      'TOTAL HEATING',
+                      _formatDurationCompact(totalSec),
+                      '',
+                      valueColor: totalSec > 0 ? const Color(0xFF55D6BE) : Colors.white54,
+                    ),
+                  ),
+                  Expanded(
+                    child: Metric(
+                      'SESSIONS',
+                      '$sessionCount',
+                      sessionCount == 1 ? 'cycle' : 'cycles',
+                      valueColor: const Color(0xFF5B9DFF),
+                    ),
+                  ),
+                ],
+              ),
+              if (_geyserHistory48h.isEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'No active water-heating sessions recorded in the last 48 hours.',
+                  style: TextStyle(color: Color(0xFF8E9BAE), fontSize: 12.5),
+                ),
+              ] else ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 14),
+                  child: Divider(color: Colors.white12, height: 1, thickness: 1),
+                ),
+                ..._geyserHistory48h.take(10).map((session) {
+                  final int startMs = (session['start'] as num?)?.toInt() ?? 0;
+                  final int endMs = (session['end'] as num?)?.toInt() ?? startMs;
+                  final int durSec = (session['duration_sec'] as num?)?.toInt() ?? 0;
+                  final bool isActive = session['status'] == 'heating';
+                  final String endReason = session['end_reason']?.toString() ?? '';
+                  final double minBattV = (session['min_batt_v'] as num?)?.toDouble() ?? 0.0;
+                  final double startPv = (session['start_pv_w'] as num?)?.toDouble() ?? 0.0;
+
+                  final bool heatedCut = endReason.toLowerCase().contains('thermostat');
+                  final Color pillColor = isActive
+                      ? const Color(0xFF2ECC71)
+                      : (heatedCut ? const Color(0xFF55D6BE) : const Color(0xFFF39C12));
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.03),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isActive
+                              ? const Color(0xFF2ECC71).withValues(alpha: 0.35)
+                              : Colors.white.withValues(alpha: 0.05),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isActive
+                                ? Icons.local_fire_department_rounded
+                                : (heatedCut ? Icons.thermostat_rounded : Icons.hot_tub_rounded),
+                            color: pillColor,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${_formatDayLabel(startMs)} • ${_formatTimeHm(startMs)} → ${isActive ? 'Now' : _formatTimeHm(endMs)}',
+                                  style: const TextStyle(
+                                    color: Color(0xFFDCE2EC),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  isActive
+                                      ? 'Heating active • PV ${formatPower(startPv)} • Min ${minBattV.toStringAsFixed(1)}V'
+                                      : '${endReason.isNotEmpty ? endReason : 'Completed'} • Min ${minBattV.toStringAsFixed(1)}V',
+                                  style: const TextStyle(
+                                    color: Color(0xFF8E9BAE),
+                                    fontSize: 11.5,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: pillColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              isActive ? 'LIVE ${_formatDurationCompact(durSec)}' : _formatDurationCompact(durSec),
+                              style: TextStyle(
+                                color: pillColor,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

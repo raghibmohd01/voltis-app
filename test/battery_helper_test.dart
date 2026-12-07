@@ -159,6 +159,40 @@ void main() {
       expect(fullSoc, closeTo(100.0, 0.1));
     });
 
+    test('Prevents instant SOC spike right after heavy geyser load stops during solar charging', () {
+      final t0 = DateTime(2026, 12, 7, 10, 0, 0);
+      BatteryHelper.calculateSOC(
+        batteryVoltage: 49.0,
+        loadPercentage: 6.0,
+        pvPower: 1000.0,
+        nowOverride: t0,
+      );
+
+      // Geyser runs for 60s pulling 1500W net battery and sags to 47.4V
+      double dischargedSoc = 0;
+      for (int s = 5; s <= 60; s += 5) {
+        dischargedSoc = BatteryHelper.calculateSOC(
+          batteryVoltage: 47.4,
+          loadPercentage: 50.0, // 2500W
+          pvPower: 1000.0,
+          nowOverride: t0.add(Duration(seconds: s)),
+        );
+      }
+
+      // Geyser turns OFF: solar immediately pushes 52.0V @ 14.6A into battery
+      final afterOffSoc = BatteryHelper.calculateSOC(
+        batteryVoltage: 52.04,
+        batteryCurrent: 14.6,
+        loadPercentage: 5.0,
+        pvPower: 1134.0,
+        nowOverride: t0.add(const Duration(seconds: 70)),
+      );
+
+      // SOC must stay stabilized instead of bouncing immediately to 90%+
+      expect(afterOffSoc, lessThan(dischargedSoc + 3.0));
+      expect(afterOffSoc, lessThan(80.0));
+    });
+
     test('Handles 0V or negative voltage safely', () {
       expect(BatteryHelper.calculateSOC(batteryVoltage: 0), equals(0.0));
       expect(BatteryHelper.calculateSOC(batteryVoltage: -5), equals(0.0));
