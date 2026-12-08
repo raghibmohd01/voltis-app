@@ -118,8 +118,9 @@ class BatteryHelper {
     final double effectiveVoltage = batteryVoltage > 30.0 ? batteryVoltage : 48.0;
     final double dischargeAmps = netDischargeWatts / effectiveVoltage;
     final double voltageSag = dischargeAmps * internalResistance;
-    final double chargeSurfaceBoost =
-        (dischargeAmps <= 0.0 && batteryCurrent > 0.5) ? (batteryCurrent * 0.18) : 0.0;
+    final double chargeSurfaceBoost = (dischargeAmps <= 0.0 && batteryCurrent > 0.5)
+        ? min(batteryCurrent * 0.11, 2.0)
+        : 0.0;
     final double compensatedV = max(42.0, batteryVoltage + voltageSag - chargeSurfaceBoost);
     final double rawSoc = lookupSoc(compensatedV);
 
@@ -217,12 +218,22 @@ class BatteryHelper {
 
     // 4. Normal Steady / Idle Load (< 1000W) or Off-Grid Solar Charging
     _lowRawSocTime = null;
-    if (pvPower > loadWatts && pvPower > 50.0 && batteryVoltage < 54.0 && rawSoc > _activeSoc) {
-      final double netChargeW = pvPower - loadWatts;
-      final double maxGain = dtSeconds > 0
-          ? max(0.02, ((netChargeW * dtSeconds / 3600.0) / batteryBankCapacityWh) * 100.0 * 1.5)
-          : 0.0;
-      _activeSoc = min(rawSoc, _activeSoc + maxGain);
+    final bool isCharging = (pvPower > loadWatts && pvPower > 50.0) || (batteryCurrent > 0.5);
+    if (isCharging) {
+      // While actively charging, SOC must never drop if charging current spikes!
+      if (rawSoc > _activeSoc) {
+        if (batteryVoltage >= 54.0) {
+          _activeSoc = rawSoc;
+        } else {
+          final double netChargeW = pvPower > loadWatts
+              ? (pvPower - loadWatts)
+              : (batteryCurrent * batteryVoltage);
+          final double maxGain = dtSeconds > 0
+              ? max(0.02, ((netChargeW * dtSeconds / 3600.0) / batteryBankCapacityWh) * 100.0 * 1.5)
+              : 0.0;
+          _activeSoc = min(rawSoc, _activeSoc + maxGain);
+        }
+      }
     } else {
       _activeSoc = rawSoc;
     }

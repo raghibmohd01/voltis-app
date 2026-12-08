@@ -60,7 +60,7 @@ class _SolarPowerFlowTileState extends State<SolarPowerFlowTile>
   Color _getDynamicSolarColor(double power) {
     if (power <= 0) return Colors.white24;
 
-    final double normalized = (power / 5000.0).clamp(0.0, 1.0);
+    final double normalized = (power / 4500.0).clamp(0.0, 1.0);
     
     if (normalized < 0.15) {
       // 0% - 15%: Deep Orange (Morning/Evening/Heavy Clouds)
@@ -132,7 +132,7 @@ class _SolarPowerFlowTileState extends State<SolarPowerFlowTile>
                                     painter: _WeatherSunPainter(
                                       color: isGenerating ? sunColor : Colors.white24,
                                       pulse: pulse,
-                                      intensity: (widget.pvPower / 5000.0).clamp(0.0, 1.0),
+                                      intensity: (widget.pvPower / 4500.0).clamp(0.0, 1.0),
                                       isGenerating: isGenerating,
                                     ),
                                   ),

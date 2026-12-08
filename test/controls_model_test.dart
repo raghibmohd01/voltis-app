@@ -77,6 +77,19 @@ void main() {
       expect(json['s1_s_soc'], 92.0);
       expect(json['s1_s_cut'], 85.0);
     });
+
+    test('Recommended ControlsConfig defaults stay within slider bounds', () {
+      const recommended = ControlsConfig();
+      expect(recommended.s1PvOnWatts, 1000.0);
+      expect(recommended.s1LoadMaxPct, 50.0);
+      expect(recommended.s1SocMinPct, 80.0);
+      expect(recommended.s1SocCutoffPct, 70.0);
+      expect(recommended.s1CooldownSec, 180);
+      expect(recommended.s1AllowBatterySurplus, true);
+      expect(recommended.s1BatterySurplusMinSoc, 92.0);
+      expect(recommended.s1BatterySurplusCutoffSoc, 85.0);
+      expect(recommended.s2OffHour, 22);
+    });
   });
 }
 

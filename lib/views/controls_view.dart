@@ -190,15 +190,16 @@ class _ControlsViewState extends State<ControlsView>
 
   void _showConfigSheet() {
     final cfg = _controls.config;
-    double pvOn = cfg.s1PvOnWatts;
-    double loadMax = cfg.s1LoadMaxPct;
-    double socMin = cfg.s1SocMinPct;
-    double socCut = cfg.s1SocCutoffPct;
-    int cooldown = cfg.s1CooldownSec;
+    double pvOn = cfg.s1PvOnWatts.clamp(500.0, 3000.0);
+    double loadMax = cfg.s1LoadMaxPct.clamp(20.0, 80.0);
+    double socMin = cfg.s1SocMinPct.clamp(20.0, 95.0);
+    double socCut = cfg.s1SocCutoffPct.clamp(20.0, 85.0);
+    int cooldown = cfg.s1CooldownSec.clamp(60, 600);
     bool allowSurplus = cfg.s1AllowBatterySurplus;
-    double surplusSocMin = cfg.s1BatterySurplusMinSoc;
-    double surplusSocCut = cfg.s1BatterySurplusCutoffSoc;
-    int offHour = cfg.s2OffHour;
+    double surplusSocMin = cfg.s1BatterySurplusMinSoc.clamp(20.0, 98.0);
+    double surplusSocCut = cfg.s1BatterySurplusCutoffSoc.clamp(20.0, 92.0);
+    int offHour = cfg.s2OffHour.clamp(19, 24);
+    bool showResetNotice = false;
 
     showModalBottomSheet(
       context: context,
@@ -321,11 +322,18 @@ class _ControlsViewState extends State<ControlsView>
                       label: 'Min Battery SOC to Turn ON',
                       valueStr: '${socMin.round()}%',
                       value: socMin,
-                      min: 50,
+                      min: 20,
                       max: 95,
-                      divisions: 9,
+                      divisions: 75,
                       unit: '%',
-                      onChanged: (v) => setSheetState(() => socMin = v),
+                      onChanged: (v) => setSheetState(() {
+                        socMin = v;
+                        if (socCut > socMin - 5 && socMin >= 25) {
+                          socCut = (socMin - 5).clamp(20.0, 85.0);
+                        } else if (socCut > socMin) {
+                          socCut = socMin.clamp(20.0, 85.0);
+                        }
+                      }),
                     ),
                     const SizedBox(height: 12),
 
@@ -334,11 +342,16 @@ class _ControlsViewState extends State<ControlsView>
                       label: 'Safe Cutoff SOC (Immediate OFF)',
                       valueStr: '${socCut.round()}%',
                       value: socCut,
-                      min: 40,
+                      min: 20,
                       max: 85,
-                      divisions: 9,
+                      divisions: 65,
                       unit: '%',
-                      onChanged: (v) => setSheetState(() => socCut = v),
+                      onChanged: (v) => setSheetState(() {
+                        socCut = v;
+                        if (socMin < socCut + 5) {
+                          socMin = (socCut + 5).clamp(20.0, 95.0);
+                        }
+                      }),
                     ),
                     const SizedBox(height: 12),
 
@@ -393,22 +406,34 @@ class _ControlsViewState extends State<ControlsView>
                         label: 'Min Full Battery to Start',
                         valueStr: '${surplusSocMin.round()}%',
                         value: surplusSocMin,
-                        min: 85,
+                        min: 20,
                         max: 98,
-                        divisions: 13,
+                        divisions: 78,
                         unit: '%',
-                        onChanged: (v) => setSheetState(() => surplusSocMin = v),
+                        onChanged: (v) => setSheetState(() {
+                          surplusSocMin = v;
+                          if (surplusSocCut > surplusSocMin - 5 && surplusSocMin >= 25) {
+                            surplusSocCut = (surplusSocMin - 5).clamp(20.0, 92.0);
+                          } else if (surplusSocCut > surplusSocMin) {
+                            surplusSocCut = surplusSocMin.clamp(20.0, 92.0);
+                          }
+                        }),
                       ),
                       const SizedBox(height: 12),
                       _buildSliderTile(
                         label: 'Battery Reserve Floor (Cutoff)',
                         valueStr: '${surplusSocCut.round()}%',
                         value: surplusSocCut,
-                        min: 75,
+                        min: 20,
                         max: 92,
-                        divisions: 17,
+                        divisions: 72,
                         unit: '%',
-                        onChanged: (v) => setSheetState(() => surplusSocCut = v),
+                        onChanged: (v) => setSheetState(() {
+                          surplusSocCut = v;
+                          if (surplusSocMin < surplusSocCut + 5) {
+                            surplusSocMin = (surplusSocCut + 5).clamp(20.0, 98.0);
+                          }
+                        }),
                       ),
                     ],
                     const SizedBox(height: 24),
@@ -436,7 +461,77 @@ class _ControlsViewState extends State<ControlsView>
                       unit: 'h',
                       onChanged: (v) => setSheetState(() => offHour = v.round()),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 20),
+
+                    if (showResetNotice) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF55D6BE).withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFF55D6BE).withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.check_circle_outline_rounded, size: 16, color: Color(0xFF55D6BE)),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Recommended settings loaded — tap Save & Sync to apply',
+                                style: TextStyle(
+                                  color: Color(0xFF55D6BE),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // Reset to Recommended Settings Button
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: const Color(0xFF161B22),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          const recommended = ControlsConfig();
+                          setSheetState(() {
+                            pvOn = recommended.s1PvOnWatts;
+                            loadMax = recommended.s1LoadMaxPct;
+                            socMin = recommended.s1SocMinPct;
+                            socCut = recommended.s1SocCutoffPct;
+                            cooldown = recommended.s1CooldownSec;
+                            allowSurplus = recommended.s1AllowBatterySurplus;
+                            surplusSocMin = recommended.s1BatterySurplusMinSoc;
+                            surplusSocCut = recommended.s1BatterySurplusCutoffSoc;
+                            offHour = recommended.s2OffHour;
+                            showResetNotice = true;
+                          });
+                        },
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18, color: Color(0xFF94A3B8)),
+                        label: const Text(
+                          'Reset to Recommended Settings',
+                          style: TextStyle(
+                            color: Color(0xFFDCE2EC),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
 
                     // Save & Apply Button
                     Container(
@@ -811,7 +906,9 @@ class _ControlsViewState extends State<ControlsView>
                               const Icon(Icons.hourglass_top_rounded, size: 12, color: Color(0xFFFFB020)),
                               const SizedBox(width: 4),
                               Text(
-                                'Cooldown: ${s1.cooldownRemainingSec}s',
+                                s1.cooldownRemainingSec >= 60
+                                    ? 'Cooldown: ${s1.cooldownRemainingSec ~/ 60}m ${s1.cooldownRemainingSec % 60}s'
+                                    : 'Cooldown: ${s1.cooldownRemainingSec}s',
                                 style: const TextStyle(
                                   color: Color(0xFFFFB020),
                                   fontSize: 11.5,

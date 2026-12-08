@@ -193,6 +193,41 @@ void main() {
       expect(afterOffSoc, lessThan(80.0));
     });
 
+    test('SOC never drops when solar charging current increases from 10A to 20A to 25A', () {
+      final t0 = DateTime(2026, 12, 7, 11, 15, 0);
+
+      // Healthy charging at 51.8V with 10A charge current
+      final soc10A = BatteryHelper.calculateSOC(
+        batteryVoltage: 51.8,
+        batteryCurrent: 10.0,
+        loadPercentage: 6.0,
+        pvPower: 900.0,
+        nowOverride: t0,
+      );
+      expect(soc10A, greaterThan(85.0));
+
+      // Solar increases -> charging current jumps to 20A at 52.0V
+      final soc20A = BatteryHelper.calculateSOC(
+        batteryVoltage: 52.0,
+        batteryCurrent: 20.0,
+        loadPercentage: 6.0,
+        pvPower: 1500.0,
+        nowOverride: t0.add(const Duration(seconds: 10)),
+      );
+      expect(soc20A, greaterThanOrEqualTo(soc10A));
+      expect(soc20A, greaterThan(85.0));
+
+      // Solar peaks further -> charging current rises to 25A at 52.3V
+      final soc25A = BatteryHelper.calculateSOC(
+        batteryVoltage: 52.3,
+        batteryCurrent: 25.0,
+        loadPercentage: 6.0,
+        pvPower: 1850.0,
+        nowOverride: t0.add(const Duration(seconds: 20)),
+      );
+      expect(soc25A, greaterThanOrEqualTo(soc20A));
+    });
+
     test('Handles 0V or negative voltage safely', () {
       expect(BatteryHelper.calculateSOC(batteryVoltage: 0), equals(0.0));
       expect(BatteryHelper.calculateSOC(batteryVoltage: -5), equals(0.0));

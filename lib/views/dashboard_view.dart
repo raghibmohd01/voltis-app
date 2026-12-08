@@ -18,7 +18,7 @@ import '../widgets/battery_duration_tile.dart';
 import '../widgets/charging_power_tile.dart';
 import '../widgets/battery_drain_tile.dart';
 import '../widgets/animated_battery_ring.dart';
-import '../widgets/animated_solar_bar.dart';
+import '../widgets/solar_signal_bar.dart';
 import '../widgets/solar_power_flow_tile.dart';
 import '../widgets/critical_alert_card.dart';
 import '../utils/battery_helper.dart';
@@ -326,6 +326,12 @@ class _DashboardViewState extends State<DashboardView> {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 10),
+                        SolarSignalBar(
+                          pvPower: telemetry.pvPower,
+                          pvVoltage: telemetry.pvVoltage,
+                          isCapped: isCapped,
                         ),
                       ],
                     ),

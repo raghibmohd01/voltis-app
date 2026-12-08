@@ -31,19 +31,21 @@ String getBatteryLabel(double voltage) {
 }
 
 Color getSolarColor(double watts, {bool isCapped = false}) {
-  if (watts >= 3000) return const Color(0xFF1B8A2A); // dark green – excellent
-  if (watts >= 1500) return const Color(0xFF2ECC71); // green – good
-  if (watts >= 500) return const Color(0xFFF39C12); // amber – moderate
-  if (isCapped && watts > 10 && watts < 500) return const Color(0xFF3498DB); // Blue - capped/standby
+  if (watts >= 3600) return const Color(0xFF1B8A2A); // dark green – excellent
+  if (watts >= 2400) return const Color(0xFF2ECC71); // green – good
+  if (watts >= 1200) return const Color(0xFFF1C40F); // gold – moderate
+  if (isCapped && watts > 10 && watts < 600) return const Color(0xFF3498DB); // blue – capped/standby
+  if (watts >= 600) return const Color(0xFFF39C12); // amber – fair
   if (watts >= 1) return const Color(0xFFE74C3C); // red – poor
   return const Color(0xFF888888); // grey – none
 }
 
 String getSolarLabel(double watts, {bool isCapped = false}) {
-  if (watts >= 3000) return 'Excellent';
-  if (watts >= 1500) return 'Good';
-  if (watts >= 500) return 'Moderate';
-  if (isCapped && watts > 10 && watts < 500) return 'Standby (Capped)';
+  if (watts >= 3600) return 'Excellent';
+  if (watts >= 2400) return 'Good';
+  if (watts >= 1200) return 'Moderate';
+  if (isCapped && watts > 10 && watts < 600) return 'Standby (Capped)';
+  if (watts >= 600) return 'Fair';
   if (watts >= 1) return 'Poor';
   return 'None';
 }
